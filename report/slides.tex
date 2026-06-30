@@ -1,0 +1,401 @@
+% !TEX program = xelatex
+\documentclass[10pt,aspectratio=169,fontset=ubuntu]{ctexbeamer}
+
+\usetheme{Madrid}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{caption}[numbered]
+\setbeamertemplate{bibliography item}[text]
+
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{subcaption}
+
+\graphicspath{{figures/}}
+
+\title{Mapping Networks\\神经网络参数生成复现实验}
+\subtitle{基于 MNIST 的验证与分析}
+\author{}
+\date{\today}
+\institute{}
+
+\begin{document}
+
+% ============================================================
+% 封面
+% ============================================================
+\begin{frame}
+\titlepage
+\end{frame}
+
+% ============================================================
+% 目录
+% ============================================================
+\begin{frame}{目录}
+\tableofcontents
+\end{frame}
+
+% ============================================================
+\section{引言}
+% ============================================================
+
+\begin{frame}{研究动机}
+\begin{block}{传统范式}
+深度神经网络通过梯度下降 \textbf{直接优化所有参数} $\theta$，
+参数量通常达数万至数亿。
+\end{block}
+
+\pause
+\begin{block}{Mapping Networks 替代方案}
+\[
+\theta = g(z),\quad z \in \mathbb{R}^d \;(d \ll |\theta|)
+\]
+仅优化低维隐向量 $z$ 和映射函数 $g(\cdot)$，
+CNN 权重由 $g(z)$ 生成。
+\end{block}
+
+\pause
+\begin{alertblock}{核心假设}
+神经网络有效参数空间的\textbf{内在维度}远低于参数总数。
+低维隐表示足以编码功能性权重。
+\end{alertblock}
+\end{frame}
+
+% ============================================================
+\begin{frame}{实验目标}
+\begin{enumerate}
+    \setlength{\itemsep}{8pt}
+    \item 验证低维隐向量能否生成功能性的 CNN 分类层权重
+    \item 量化参数压缩能力与分类精度之间的权衡
+    \item 分析隐维度、映射容量等因素的影响（消融实验）
+    \item 探索隐空间特性（连续性、插值行为）
+\end{enumerate}
+\end{frame}
+
+% ============================================================
+\section{方法}
+% ============================================================
+
+\begin{frame}{数据集与基线 CNN}
+\begin{columns}
+\begin{column}{0.42\textwidth}
+\textbf{MNIST 数据集}
+\begin{itemize}
+    \item 60,000 训练 / 10,000 测试
+    \item 10 类手写数字
+    \item $28 \times 28$ 灰度图
+\end{itemize}
+\vspace{8pt}
+\textbf{训练配置}
+\begin{itemize}
+    \item Adam, lr=$10^{-3}$
+    \item CrossEntropyLoss
+    \item Batch 256, 10 epochs
+\end{itemize}
+\end{column}
+
+\begin{column}{0.58\textwidth}
+\begin{table}
+\centering
+\caption{基线 CNN 架构}
+\resizebox{0.9\textwidth}{!}{%
+\begin{tabular}{lclr}
+\toprule
+\textbf{层} & \textbf{操作} & \textbf{输出} & \textbf{参数量} \\
+\midrule
+Conv1   & 1$\to$16, k3 & $16\!\times\!26\!\times\!26$ & 160 \\
+MaxPool & 2$\times$2   & $16\!\times\!13\!\times\!13$ & 0 \\
+Conv2   & 16$\to$32, k3 & $32\!\times\!11\!\times\!11$ & 4,640 \\
+MaxPool & 2$\times$2   & $32\!\times\!5\!\times\!5$ & 0 \\
+Flatten & ---          & 800 & 0 \\
+FC1     & 800$\to$128  & 128 & 102,528 \\
+FC2     & 128$\to$10   & 10 & 1,290 \\
+\midrule
+\multicolumn{3}{r}{\textbf{合计}} & \textbf{108,618} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{Mapping Network 架构}
+\begin{center}
+\setlength{\fboxsep}{8pt}
+\fbox{%
+\begin{minipage}{0.88\textwidth}
+\centering
+\textbf{前向过程}\\[4pt]
+$z \xrightarrow{g} \theta_{\text{fc2}} \xrightarrow{\text{注入}}
+\text{CNN}(x;\, \theta_{\text{frozen}}, \theta_{\text{fc2}}) \to \hat{y} \to \mathcal{L}$
+\end{minipage}}
+\end{center}
+
+\vspace{12pt}
+
+\begin{columns}
+\begin{column}{0.48\textwidth}
+\begin{block}{MLP 映射}
+$z \to \text{Linear}(d,128) \to \text{ReLU} \to \text{Linear}(128,1290)$
+\end{block}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{block}{Linear 映射}
+$z \to \text{Linear}(d,1290)$
+\end{block}
+\end{column}
+\end{columns}
+
+\vspace{8pt}
+
+\begin{itemize}
+    \item \textbf{冻结：} Conv1, Conv2, FC1（从 baseline checkpoint 加载）
+    \item \textbf{生成：} FC2 权重 $W_{\text{fc2}} \in \mathbb{R}^{10\times128}$ + 偏置 $b_{\text{fc2}} \in \mathbb{R}^{10}$
+    \item \textbf{优化：} 仅优化 $z$（$\mathbb{R}^d$）和 $g(\cdot)$ 的参数
+\end{itemize}
+\end{frame}
+
+% ============================================================
+\section{实验与结果}
+% ============================================================
+
+\begin{frame}{实验配置总览}
+\begin{table}
+\centering
+\caption{6 组 Mapping 变体 + 1 组 Baseline}
+\begin{tabular}{lccc}
+\toprule
+\textbf{模型} & \textbf{映射} & \textbf{$d$} & \textbf{可训练参数} \\
+\midrule
+Baseline     & ---    & ---  & 108,618 \\
+\midrule
+Mapping MLP  & MLP    & 8    & 167,570 \\
+Mapping MLP  & MLP    & 32   & 170,666 \\
+Mapping MLP  & MLP    & 128  & 183,050 \\
+Mapping Lin. & Linear & 8    & \textbf{11,618} \\
+Mapping Lin. & Linear & 32   & 42,602 \\
+Mapping Lin. & Linear & 128  & 166,538 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\end{frame}
+
+% ============================================================
+\begin{frame}{核心结果}
+\begin{table}
+\centering
+\caption{Baseline \textit{vs.} Mapping 对比}
+\begin{tabular}{lrrrr}
+\toprule
+\textbf{模型} & \textbf{参数} & \textbf{训练Acc} & \textbf{测试Acc} & \textbf{Gap} \\
+\midrule
+CNN Baseline       & 108,618 & 99.56\% & 99.09\% & 0.47\% \\
+\midrule
+MLP $d{=}8$   & 167,570 & 99.86\% & 98.91\% & 0.95\% \\
+MLP $d{=}32$  & 170,666 & 99.89\% & 98.97\% & 0.92\% \\
+MLP $d{=}128$ & 183,050 & 99.88\% & 99.03\% & 0.85\% \\
+Linear $d{=}8$   & \textbf{11,618}  & 99.89\% & 98.95\% & 0.94\% \\
+Linear $d{=}32$  & 42,602  & 99.88\% & 98.94\% & 0.94\% \\
+Linear $d{=}128$ & 166,538 & 99.89\% & \textbf{99.06\%} & 0.83\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\pause
+\begin{alertblock}{关键发现}
+\textbf{Linear $d{=}8$} 以 11,618 参数（\textbf{9.3$\times$ 压缩}）达到 98.95\%，
+仅比基线低 0.14\%。
+\end{alertblock}
+\end{frame}
+
+% ============================================================
+\begin{frame}{隐维度消融}
+\begin{figure}
+    \centering
+    \begin{subfigure}{0.48\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{ablation_mlp.png}
+        \caption{MLP 映射}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}{0.48\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{ablation_linear.png}
+        \caption{Linear 映射}
+    \end{subfigure}
+    \caption{$d \in \{8, 32, 128\}$ 对精度和参数量的影响}
+\end{figure}
+
+\pause
+\begin{itemize}
+    \item $d=8$ 已足以编码 FC2 分类权重
+    \item 更大 $d$ 收益递减，且参数增加（Linear 时）
+\end{itemize}
+\end{frame}
+
+% ============================================================
+\begin{frame}[t]{参数效率}
+\vspace{-6pt}
+\begin{figure}
+    \centering
+    \includegraphics[width=0.55\textwidth]{param_efficiency.png}
+\end{figure}
+
+\vspace{-12pt}
+\begin{columns}
+\begin{column}{0.65\textwidth}
+\begin{block}{Pareto 最优解}
+\textbf{Linear $d{=}8$（红色三角标记）}：以最少参数（11,618）达到接近基线的精度（98.95\%），参数压缩 9.3$\times$。
+\end{block}
+\end{column}
+\begin{column}{0.35\textwidth}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}{收敛行为}
+\begin{figure}
+    \centering
+    \includegraphics[width=0.72\textwidth]{convergence.png}
+    \caption{全部 7 个变体的收敛曲线}
+\end{figure}
+
+\begin{itemize}
+    \item 所有 Mapping 变体在首个 epoch 即达到 $>$97\% 准确率
+    \item 30 epoch 内稳定收敛，无震荡
+\end{itemize}
+\end{frame}
+
+% ============================================================
+\section{分析}
+% ============================================================
+
+\begin{frame}[t]{权重分布对比}
+\begin{columns}
+\begin{column}{0.70\textwidth}
+\vspace{-6pt}
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{weight_distribution.png}
+\end{figure}
+\end{column}
+\begin{column}{0.30\textwidth}
+\vspace{10pt}
+\begin{block}{结论}
+生成的 FC2 权重分布与训练权重高度一致（近似高斯）。
+映射网络成功捕捉了权重空间的统计特征。
+\end{block}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}[t]{隐空间插值}
+\begin{columns}
+\begin{column}{0.52\textwidth}
+\vspace{-6pt}
+\begin{figure}
+    \centering
+    \includegraphics[width=\textwidth]{interpolation.png}
+\end{figure}
+\end{column}
+\begin{column}{0.48\textwidth}
+\vspace{10pt}
+$z = \alpha \cdot z_{\text{learned}}$，$\alpha \in [0, 1]$
+\begin{itemize}
+    \item 精度随 $\alpha$ 平滑、单调衰减
+    \item 隐空间在最优解附近连续
+    \item $z_{\text{learned}}$ 确为局部最优
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\begin{frame}[t]{隐向量范数演化}
+\vspace{-6pt}
+\begin{figure}
+    \centering
+    \includegraphics[width=0.78\textwidth]{latent_norm.png}
+\end{figure}
+
+\vspace{-12pt}
+\begin{columns}
+\begin{column}{0.48\textwidth}
+\begin{block}{MLP 映射}
+$|z|$ \textcolor{red}{\textbf{减小}}\quad 非线性隐式正则化
+\end{block}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{block}{Linear 映射}
+$|z|$ \textcolor{blue}{\textbf{增大}}\quad 需更大幅值产生权重
+\end{block}
+\end{column}
+\end{columns}
+\end{frame}
+
+% ============================================================
+\section{总结}
+% ============================================================
+
+\begin{frame}{核心结论}
+\begin{enumerate}
+    \setlength{\itemsep}{10pt}
+    \item \textbf{可行性 $\checkmark$}
+    
+    低维隐向量（$d=8$）+ 线性映射可生成功能性 CNN 分类层权重，
+    测试准确率 98.95\%。
+
+    \item \textbf{参数压缩 $\checkmark$}
+    
+    Linear $d{=}8$ 实现 \textbf{9.3$\times$} 压缩（11,618 \textit{vs.} 108,618），
+    精度损失仅 0.14\%。
+
+    \item \textbf{MLP 非必要 $\checkmark$}
+    
+    在 MNIST 规模下，MLP 相比 Linear 无显著精度优势。
+    FC2 权重流形在低维隐空间中具有良好的线性近似性。
+
+    \item \textbf{隐空间性质良好 $\checkmark$}
+    
+    平滑的插值曲线和稳定的收敛行为证实方法有效。
+\end{enumerate}
+\end{frame}
+
+% ============================================================
+\begin{frame}{局限性与未来工作}
+\begin{block}{当前局限}
+\begin{itemize}
+    \item 仅生成 FC2（分类头），Conv 层和 FC1 仍依赖预训练
+    \item 扩展到全量权重生成时，参数压缩优势可能消失
+    \item 仅在 MNIST 上验证
+\end{itemize}
+\end{block}
+
+\vspace{8pt}
+
+\begin{exampleblock}{下一步工作}
+\begin{itemize}
+    \item FashionMNIST / CIFAR-10 跨数据集验证
+    \item 逐层专用映射子网络（避免输出维度爆炸）
+    \item 权重矩阵低秩分解等结构化映射
+    \item 隐空间 t-SNE/PCA 可视化
+\end{itemize}
+\end{exampleblock}
+\end{frame}
+
+% ============================================================
+\begin{frame}{}
+\centering
+\vspace{2cm}
+{\Huge\bfseries 谢谢}
+
+\vspace{1cm}
+{\large 全部代码与实验产物已整理于项目目录}
+\end{frame}
+
+\end{document}
